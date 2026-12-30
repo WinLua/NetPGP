@@ -28,6 +28,7 @@
 
 #include <netinet/in.h>
 
+#include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <netdb.h>
@@ -70,6 +71,7 @@ hkpc_connect(const char *hostname, const int port, const int fam)
         if ((rc = connect(sock, res->ai_addr, res->ai_addrlen)) < 0) {
                 (void) fprintf(stderr, "connect failed %d\n", errno);
                 freeaddrinfo(res);
+                (void) close(sock);
                 return -1;
         }
         freeaddrinfo(res);
@@ -82,30 +84,86 @@ hkpc_connect(const char *hostname, const int port, const int fam)
 
 #define MB(x)	((x) * 1024 * 1024)
 
+static int
+encode_search(const char *userid, char *out, size_t size)
+{
+	static const char hex[] = "0123456789ABCDEF";
+	size_t used = 0;
+
+	for (; *userid; ++userid) {
+		unsigned char c = (unsigned char)*userid;
+		int direct = isalnum(c) || strchr("-._~", c) != NULL;
+
+		if (used + (direct ? 1 : 3) >= size) {
+			return 0;
+		}
+		if (direct) {
+			out[used++] = (char)c;
+		} else {
+			out[used++] = '%';
+			out[used++] = hex[c >> 4];
+			out[used++] = hex[c & 15];
+		}
+	}
+	out[used] = '\0';
+	return 1;
+}
+
 /* get required info from the server */
 int
 hkpc_get(char **info, const char *server, const int port, const int family, const char *type, const char *userid)
 {
-	char	buf[MB(1)];
+	const int capacity = MB(1);
+	char	request[BUFSIZ * 2];
+	char	search[BUFSIZ];
+	char	*buf;
+	int	ipv6;
+	int	sent;
 	int	sock;
 	int	cc;
 	int	rc;
 
+	*info = NULL;
+	if (!encode_search(userid, search, sizeof(search))) {
+		return -1;
+	}
+	ipv6 = strchr(server, ':') != NULL;
+	cc = snprintf(request, sizeof(request),
+		"GET /pks/lookup?op=%s&search=%s&options=json HTTP/1.0\r\n"
+		"Host: %s%s%s:%d\r\nConnection: close\r\n\r\n",
+		type, search, ipv6 ? "[" : "", server, ipv6 ? "]" : "", port);
+	if (cc < 0 || (size_t)cc >= sizeof(request)) {
+		return -1;
+	}
 	if ((sock = hkpc_connect(server, port, family)) < 0) {
 		(void) fprintf(stderr, "hkpc_get: can't connect to server '%s'\n", server);
 		return -1;
 	}
-	cc = snprintf(buf, sizeof(buf), "GET /pks/lookup?op=%s&search=%s&options=json", type, userid);
-	if (write(sock, buf, cc) != cc) {
-		(void) fprintf(stderr, "hkpc_get: short write\n");
+	for (sent = 0; sent < cc; sent += rc) {
+		rc = (int)write(sock, request + sent, cc - sent);
+		if (rc <= 0) {
+			(void) fprintf(stderr, "hkpc_get: short write\n");
+			(void) close(sock);
+			return -1;
+		}
+	}
+	if ((buf = malloc(capacity)) == NULL) {
+		(void) close(sock);
 		return -1;
 	}
-	for (cc = 0 ; (rc = read(sock, &buf[cc], sizeof(buf) - cc)) > 0 ; cc += rc) {
+	for (cc = 0; cc < capacity - 1; cc += rc) {
+		rc = (int)read(sock, buf + cc, capacity - 1 - cc);
+		if (rc <= 0) {
+			break;
+		}
 	}
-	*info = calloc(1, cc + 1);
-	(void) memcpy(*info, buf, cc);
-	(*info)[cc] = 0x0;
 	(void) close(sock);
+	if (rc < 0 || cc == capacity - 1 || cc == 0) {
+		free(buf);
+		return -1;
+	}
+	buf[cc] = '\0';
+	*info = buf;
 	return cc;
 }
 

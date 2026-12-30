@@ -41,6 +41,7 @@ main(int argc, char **argv)
 	int	 family;
 	int	 port;
 	int	 i;
+	int	 ok;
 
 	port = 11371;
 	family = 4;
@@ -51,7 +52,7 @@ main(int argc, char **argv)
 			family = atoi(optarg);
 			break;
 		case 'h':
-			(void) snprintf(server, sizeof(server), optarg);
+			(void) snprintf(server, sizeof(server), "%s", optarg);
 			break;
 		case 'p':
 			port = atoi(optarg);
@@ -60,10 +61,15 @@ main(int argc, char **argv)
 			break;
 		}
 	}
-	for (i = optind + 1 ; i < argc ; i++) {
-		if (hkpc_get(&res, server, port, family, argv[optind], argv[i]) >= 0) {
-			hkpc_print_key(stdout, argv[optind], res);
+	for (ok = 1, i = optind + 1 ; i < argc ; i++) {
+		if (hkpc_get(&res, server, port, family, argv[optind], argv[i]) > 0) {
+			if (!hkpc_print_key(stdout, argv[optind], res)) {
+				ok = 0;
+			}
+			free(res);
+		} else {
+			ok = 0;
 		}
 	}
-	exit(EXIT_SUCCESS);
+	exit(ok ? EXIT_SUCCESS : EXIT_FAILURE);
 }

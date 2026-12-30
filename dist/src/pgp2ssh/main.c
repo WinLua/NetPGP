@@ -47,7 +47,6 @@ main(int argc, char **argv)
 	char		 key[8192];
 	char		 asc[8192];
 	char	 	 server[BUFSIZ];
-	char		*cp;
 	int	 	 family;
 	int	 	 port;
 	int	 	 keyc;
@@ -65,7 +64,7 @@ main(int argc, char **argv)
 			family = atoi(optarg);
 			break;
 		case 'h':
-			(void) snprintf(server, sizeof(server), optarg);
+			(void) snprintf(server, sizeof(server), "%s", optarg);
 			break;
 		case 'p':
 			port = atoi(optarg);
@@ -78,25 +77,22 @@ main(int argc, char **argv)
 	netpgp_setvar(&netpgp, "hash", DEFAULT_HASH_ALG);
 	netpgp_set_homedir(&netpgp, getenv("HOME"), "/.ssh", 1);
 	for (ok = 1, i = optind ; i < argc ; i++) {
-		if (!hkpc_get(&res, server, port, family, "get", argv[i])) {
+		if (hkpc_get(&res, server, port, family, "get", argv[i]) <= 0) {
 			(void) fprintf(stderr, "No such key '%s'\n", argv[i]);
 			ok = 0;
+			continue;
 		}
-		if ((keyc = netpgp_write_sshkey(&netpgp, res, argv[i], key, sizeof(key))) <= 0) {
+		keyc = netpgp_write_sshkey(&netpgp, res, argv[i], key, sizeof(key));
+		free(res);
+		if (keyc <= 0) {
 			(void) fprintf(stderr, "can't netpgp_write_sshkey '%s'\n", argv[i]);
 			ok = 0;
-		}
-		for (cp = &key[keyc - 1] ; cp > key && *cp != ' ' ; --cp) {
-		}
-		if (cp == key) {
-			cp = argv[i];
-		} else {
-			cp += 1;
+			continue;
 		}
 		/* btoa */
 		ascc = b64encode(key, keyc, asc, sizeof(asc), 0xffffffff);
 		/* write to .ssh/id_c0596823.pub */
-		printf("ssh-rsa %.*s %s\n", ascc, asc, cp);
+		printf("ssh-rsa %.*s %s\n", ascc, asc, argv[i]);
 	}
 	exit((ok) ? EXIT_SUCCESS : EXIT_FAILURE);
 }

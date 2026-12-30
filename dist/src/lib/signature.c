@@ -144,6 +144,16 @@ static uint8_t prefix_sha1[] = {
 	0x1A, 0x05, 0x00, 0x04, 0x14
 };
 
+static uint8_t prefix_sha384[] = {
+	0x30, 0x41, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+	0x65, 0x03, 0x04, 0x02, 0x02, 0x05, 0x00, 0x04, 0x30
+};
+
+static uint8_t prefix_sha512[] = {
+	0x30, 0x51, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
+	0x65, 0x03, 0x04, 0x02, 0x03, 0x05, 0x00, 0x04, 0x40
+};
+
 static uint8_t prefix_sha256[] = {
 	0x30, 0x31, 0x30, 0x0d, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01,
 	0x65, 0x03, 0x04, 0x02, 0x01, 0x05, 0x00, 0x04, 0x20
@@ -368,6 +378,14 @@ rsa_verify(pgp_hash_alg_t type,
 		prefix = prefix_sha1;
 		plen = sizeof(prefix_sha1);
 		break;
+	case PGP_HASH_SHA384:
+		prefix = prefix_sha384;
+		plen = sizeof(prefix_sha384);
+		break;
+	case PGP_HASH_SHA512:
+		prefix = prefix_sha512;
+		plen = sizeof(prefix_sha512);
+		break;
 	case PGP_HASH_SHA256:
 		prefix = prefix_sha256;
 		plen = sizeof(prefix_sha256);
@@ -407,7 +425,6 @@ hash_add_key(pgp_hash_t *hash, const pgp_pubkey_t *key)
 	pgp_memory_t	*mem = pgp_memory_new();
 	const unsigned 	 dontmakepacket = 0;
 	size_t		 len;
-
 	pgp_build_pubkey(mem, key, dontmakepacket);
 	len = pgp_mem_len(mem);
 	pgp_hash_add_int(hash, 0x99, 1);
@@ -441,7 +458,14 @@ hash_add_trailer(pgp_hash_t *hash, const pgp_sig_t *sig,
 		 const uint8_t *raw_packet)
 {
 	if (sig->info.version == PGP_V4) {
-		if (raw_packet) {
+		/* The parser already saved the exact version-through-hashed-
+		 * subpacket bytes. The keyring's raw packet may refer to a
+		 * different packet or be unavailable for streamed signatures.
+		 */
+		if (sig->info.v4_hashed) {
+			hash->add(hash, sig->info.v4_hashed,
+				  (unsigned)sig->info.v4_hashlen);
+		} else if (raw_packet) {
 			hash->add(hash, raw_packet + sig->v4_hashstart,
 				  (unsigned)sig->info.v4_hashlen);
 		}
@@ -543,7 +567,6 @@ pgp_check_useridcert_sig(const pgp_pubkey_t *key,
 {
 	pgp_hash_t	hash;
 	size_t          userid_len;
-
 	userid_len = strlen((const char *) id);
 	init_key_sig(&hash, sig, key);
 	if (sig->info.version == PGP_V4) {
@@ -574,7 +597,6 @@ pgp_check_userattrcert_sig(const pgp_pubkey_t *key,
 				const uint8_t *raw_packet)
 {
 	pgp_hash_t      hash;
-
 	init_key_sig(&hash, sig, key);
 	if (sig->info.version == PGP_V4) {
 		pgp_hash_add_int(&hash, 0xd1, 1);
@@ -605,7 +627,6 @@ pgp_check_subkey_sig(const pgp_pubkey_t *key,
 {
 	pgp_hash_t	hash;
 	unsigned	ret;
-
 	init_key_sig(&hash, sig, key);
 	hash_add_key(&hash, subkey);
 	ret = finalise_sig(&hash, sig, signer, raw_packet);
@@ -631,7 +652,6 @@ pgp_check_direct_sig(const pgp_pubkey_t *key,
 {
 	pgp_hash_t	hash;
 	unsigned	ret;
-
 	init_key_sig(&hash, sig, key);
 	ret = finalise_sig(&hash, sig, signer, raw_packet);
 	return ret;

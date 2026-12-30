@@ -810,6 +810,8 @@ pgp_is_hash_alg_supported(const pgp_hash_alg_t *hash_alg)
 	case PGP_HASH_MD5:
 	case PGP_HASH_SHA1:
 	case PGP_HASH_SHA256:
+	case PGP_HASH_SHA384:
+	case PGP_HASH_SHA512:
 		return 1;
 
 	default:

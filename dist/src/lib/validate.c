@@ -64,6 +64,10 @@ __RCSID("$NetBSD: validate.c,v 1.44 2012/03/05 02:20:18 christos Exp $");
 #include <string.h>
 #include <stdio.h>
 
+#ifdef _WIN32
+#include <io.h>
+#endif
+
 #ifdef HAVE_UNISTD_H
 #include <unistd.h>
 #endif
@@ -99,6 +103,9 @@ keydata_reader(pgp_stream_t *stream, void *dest, size_t length, pgp_error_t **er
 	__PGP_USED(stream);
 	__PGP_USED(errors);
 	__PGP_USED(cbinfo);
+	if (reader->packet == reader->key->packetc) {
+		return 0;
+	}
 	if (reader->offset == reader->key->packets[reader->packet].length) {
 		reader->packet += 1;
 		reader->offset = 0;
@@ -322,19 +329,32 @@ pgp_validate_key_cb(const pgp_packet_t *pkt, pgp_cbdata_t *cbinfo)
 		case PGP_CERT_CASUAL:
 		case PGP_CERT_POSITIVE:
 		case PGP_SIG_REV_CERT:
+			if (key->last_seen == 0) {
+				unsigned i;
+				/* The keyring stores user IDs separately from its
+				 * packet list. Try each stored ID for this signature.
+				 */
+				for (i = 0; i < pgp_get_userid_count(key->reader->key); i++) {
+					valid = pgp_check_useridcert_sig(&key->pubkey,
+					    pgp_get_userid(key->reader->key, i),
+					    &content->sig, pgp_get_pubkey(signer), NULL);
+					if (valid) {
+						break;
+					}
+				}
+				break;
+			}
 			valid = (key->last_seen == ID) ?
 			    pgp_check_useridcert_sig(&key->pubkey,
 					key->userid,
 					&content->sig,
 					pgp_get_pubkey(signer),
-					key->reader->key->packets[
-						key->reader->packet].raw) :
+					NULL) :
 			    pgp_check_userattrcert_sig(&key->pubkey,
 					&key->userattr,
 					&content->sig,
 				       pgp_get_pubkey(signer),
-					key->reader->key->packets[
-						key->reader->packet].raw);
+					NULL);
 			break;
 
 		case PGP_SIG_SUBKEY:
@@ -346,16 +366,14 @@ pgp_validate_key_cb(const pgp_packet_t *pkt, pgp_cbdata_t *cbinfo)
 				&key->subkey,
 				&content->sig,
 				pgp_get_pubkey(signer),
-				key->reader->key->packets[
-					key->reader->packet].raw);
+				NULL);
 			break;
 
 		case PGP_SIG_DIRECT:
 			valid = pgp_check_direct_sig(&key->pubkey,
 				&content->sig,
 				pgp_get_pubkey(signer),
-				key->reader->key->packets[
-					key->reader->packet].raw);
+				NULL);
 			break;
 
 		case PGP_SIG_STANDALONE:
@@ -420,6 +438,46 @@ pgp_validate_key_cb(const pgp_packet_t *pkt, pgp_cbdata_t *cbinfo)
 		return PGP_FINISHED;
 	}
 	return PGP_RELEASE_MEMORY;
+}
+
+/*
+ * Cleartext signatures hash lines with CRLF separators, ignoring trailing
+ * spaces and tabs on each line. The armor separator's newline has already
+ * been removed by the cleartext reader.
+ */
+static unsigned
+check_cleartext_sig(const uint8_t *data, size_t len, const pgp_sig_t *sig,
+    const pgp_pubkey_t *signer)
+{
+    pgp_memory_t *canonical;
+    size_t start, end, trimmed;
+    unsigned valid;
+
+    canonical = pgp_memory_new();
+    if (canonical == NULL)
+        return 0;
+    start = 0;
+    while (start < len) {
+        end = start;
+        while (end < len && data[end] != '\n')
+            end++;
+        trimmed = end;
+        if (trimmed > start && data[trimmed - 1] == '\r')
+            trimmed--;
+        while (trimmed > start &&
+            (data[trimmed - 1] == ' ' || data[trimmed - 1] == '\t'))
+            trimmed--;
+        if (trimmed > start)
+            pgp_memory_add(canonical, data + start, (unsigned)(trimmed - start));
+        if (end == len)
+            break;
+        pgp_memory_add(canonical, "\r\n", 2);
+        start = end + 1;
+    }
+    valid = check_binary_sig(pgp_mem_data(canonical),
+        (unsigned)pgp_mem_len(canonical), sig, signer);
+    pgp_memory_free(canonical);
+    return valid;
 }
 
 pgp_cb_ret_t
@@ -520,10 +578,16 @@ validate_data_cb(const pgp_packet_t *pkt, pgp_cbdata_t *cbinfo)
 				hexdump(stderr, "sig dump", (const uint8_t *)(const void *)&content->sig,
 					sizeof(content->sig));
 			}
-			valid = check_binary_sig(pgp_mem_data(data->mem),
+			if (data->type == SIGNED_CLEARTEXT) {
+				valid = check_cleartext_sig(pgp_mem_data(data->mem),
+					pgp_mem_len(data->mem), &content->sig,
+					pgp_get_pubkey(signer));
+			} else {
+				valid = check_binary_sig(pgp_mem_data(data->mem),
 					(const unsigned)pgp_mem_len(data->mem),
 					&content->sig,
 					pgp_get_pubkey(signer));
+			}
 			break;
 
 		default:
@@ -699,6 +763,8 @@ pgp_validate_key_sigs(pgp_validation_t *result,
 	/* pgp_parse_options(&opt,PGP_PTAG_CT_SIGNATURE,PGP_PARSE_PARSED); */
 
 	keysigs.keyring = keyring;
+	/* Primary key and user IDs are kept outside the packet list. */
+	keysigs.pubkey = *pgp_get_pubkey(key);
 
 	pgp_set_callback(stream, pgp_validate_key_cb, &keysigs);
 	stream->readinfo.accumulate = 1;
@@ -710,7 +776,7 @@ pgp_validate_key_sigs(pgp_validation_t *result,
 
 	pgp_parse(stream, !printerrors);
 
-	pgp_pubkey_free(&keysigs.pubkey);
+	/* keysigs.pubkey borrows the keyring's public key. */
 	if (keysigs.subkey.version) {
 		pgp_pubkey_free(&keysigs.subkey);
 	}
@@ -866,19 +932,32 @@ pgp_validate_file(pgp_io_t *io,
 	ret = validate_result_status(io->errs, infile, result);
 
 	/* this is triggered only for --cat output */
-	if (outfile) {
+	if (outfile && ret) {
+		const int to_stdout = strcmp(outfile, "-") == 0;
+		int flags = O_WRONLY | O_CREAT | O_TRUNC;
+#ifdef _WIN32
+		int stdout_mode = -1;
+
+		flags |= O_BINARY;
+#endif
 		/* need to send validated output somewhere */
-		if (strcmp(outfile, "-") == 0) {
+		if (to_stdout) {
 			outfd = STDOUT_FILENO;
+#ifdef _WIN32
+			stdout_mode = _setmode(outfd, O_BINARY);
+			if (stdout_mode == -1) {
+				outfd = -1;
+			}
+#endif
 		} else {
-			outfd = open(outfile, O_WRONLY | O_CREAT, 0666);
+			outfd = open(outfile, flags, 0666);
 		}
 		if (outfd < 0) {
 			/* even if the signature was good, we can't
 			* write the file, so send back a bad return
 			* code */
 			ret = 0;
-		} else if (validate_result_status(io->errs, infile, result)) {
+		} else {
 			unsigned	 len;
 			char		*cp;
 			int		 i;
@@ -887,16 +966,21 @@ pgp_validate_file(pgp_io_t *io,
 			cp = pgp_mem_data(validation.mem);
 			for (i = 0 ; i < (int)len ; i += cc) {
 				cc = (int)write(outfd, &cp[i], (unsigned)(len - i));
-				if (cc < 0) {
+				if (cc <= 0) {
 					(void) fprintf(io->errs,
 						"netpgp: short write\n");
 					ret = 0;
 					break;
 				}
 			}
-			if (strcmp(outfile, "-") != 0) {
-				(void) close(outfd);
+			if (!to_stdout && close(outfd) < 0) {
+				ret = 0;
 			}
+#ifdef _WIN32
+			if (to_stdout && _setmode(outfd, stdout_mode) == -1) {
+				ret = 0;
+			}
+#endif
 		}
 	}
 	pgp_memory_free(validation.mem);

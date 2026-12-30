@@ -35,6 +35,7 @@
 
 #include <netinet/in.h>
 
+#include <ctype.h>
 #include <errno.h>
 #include <netdb.h>
 #include <netpgp.h>
@@ -50,18 +51,21 @@
 static size_t
 frompercent(char *in, size_t insize, char *out, size_t outsize)
 {
-	size_t	 outcc;
-	char	*next;
-	char	*pc;
+	size_t incc = 0;
+	size_t outcc = 0;
 
-	outcc = 0;
-	for (pc = in ; (next = strchr(pc, '%')) != NULL ; pc = next + 3) {
-		(void) memcpy(&out[outcc], pc, (size_t)(next - pc));
-		outcc += (size_t)(next - pc);
-		out[outcc++] = (char)strtol(next + 1, NULL, 16);
+	while (incc < insize && outcc + 1 < outsize) {
+		char c = in[incc++];
+
+		if (c == '%' && insize - incc >= 2 &&
+		    isxdigit((unsigned char)in[incc]) &&
+		    isxdigit((unsigned char)in[incc + 1])) {
+			char hex[3] = { in[incc], in[incc + 1], '\0' };
+			c = (char)strtoul(hex, NULL, 16);
+			incc += 2;
+		}
+		out[outcc++] = c;
 	}
-	(void) memcpy(&out[outcc], pc, insize - (int)(pc - in));
-	outcc += insize - (int)(pc - in);
 	out[outcc] = 0x0;
 	return outcc;
 }
@@ -219,6 +223,7 @@ hkpd(netpgp_t *netpgp, int sock4, int sock6)
 	int			ok;
 	int			cc;
 	int			n;
+	const size_t		request_capacity = sizeof(buf) - 1;
 
 /* GET /pks/lookup?search=agc%40netbsd.org&op=index&options=mr HTTP/1.1\n */
 #define HTTPGET		"GET /pks/lookup\\?"
@@ -253,7 +258,15 @@ hkpd(netpgp_t *netpgp, int sock4, int sock6)
 		/* read data from socket */
 		fromlen = sizeof(from);
 		newsock = accept(sock, (struct sockaddr *) &from, &fromlen);
-		cc = read(newsock, buf, sizeof(buf));
+		if (newsock < 0) {
+			continue;
+		}
+		cc = read(newsock, buf, request_capacity);
+		if (cc <= 0) {
+			(void) close(newsock);
+			continue;
+		}
+		buf[cc] = '\0';
 		/* parse the request */
 		ok = 1;
 		if (regexec(&get, buf, 10, opmatches, 0) != 0) {
@@ -286,6 +299,7 @@ hkpd(netpgp_t *netpgp, int sock4, int sock6)
 			sizeof(search));
 		code = HKP_NOT_FOUND;
 		cc = 0;
+		cp = NULL;
 		if (strncmp(&buf[opmatches[1].rm_so], "vindex", 6) == 0) {
 			cc = 0;
 			netpgp_setvar(netpgp, "subkey sigs", "yes");

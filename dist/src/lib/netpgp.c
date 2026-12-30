@@ -1399,6 +1399,7 @@ netpgp_sign_file(netpgp_t *netpgp,
 	const pgp_key_t		*pubkey;
 	const unsigned		 overwrite = 1;
 	pgp_seckey_t		*seckey;
+	pgp_seckey_t		 ssh_seckey;
 	const char		*hashalg;
 	pgp_io_t		*io;
 	char			*numtries;
@@ -1444,10 +1445,8 @@ netpgp_sign_file(netpgp_t *netpgp,
 				(void) fprintf(io->errs, "Bad passphrase\n");
 			}
 		} else {
-			pgp_keyring_t	*secring;
-
-			secring = netpgp->secring;
-			seckey = &secring->keys[0].key.seckey;
+			ssh_seckey = keypair->key.seckey;
+			seckey = &ssh_seckey;
 		}
 	}
 	if (seckey == NULL) {
@@ -1528,6 +1527,7 @@ netpgp_sign_memory(netpgp_t *netpgp,
 	const pgp_key_t		*keypair;
 	const pgp_key_t		*pubkey;
 	pgp_seckey_t		*seckey;
+	pgp_seckey_t		 ssh_seckey;
 	pgp_memory_t		*signedmem;
 	const char		*hashalg;
 	pgp_io_t		*io;
@@ -1573,10 +1573,8 @@ netpgp_sign_memory(netpgp_t *netpgp,
 				(void) fprintf(io->errs, "Bad passphrase\n");
 			}
 		} else {
-			pgp_keyring_t	*secring;
-
-			secring = netpgp->secring;
-			seckey = &secring->keys[0].key.seckey;
+			ssh_seckey = keypair->key.seckey;
+			seckey = &ssh_seckey;
 		}
 	}
 	if (seckey == NULL) {
@@ -1973,7 +1971,9 @@ netpgp_write_sshkey(netpgp_t *netpgp, char *s, const char *userid, char *out, si
 	unsigned	 k;
 	size_t		 cc;
 	char		 f[MAXPATHLEN];
+	int		 loaded;
 
+	__PGP_USED(netpgp);
 	keyring = NULL;
 	io = NULL;
 	cc = 0;
@@ -1984,20 +1984,25 @@ netpgp_write_sshkey(netpgp_t *netpgp, char *s, const char *userid, char *out, si
 	io->outs = stdout;
 	io->errs = stderr;
 	io->res = stderr;
-	netpgp->io = io;
-	/* write new to temp file */
-	savepubkey(s, f, sizeof(f));
 	if ((keyring = calloc(1, sizeof(*keyring))) == NULL) {
 		(void) fprintf(stderr, "netpgp_save_sshpub: bad alloc 2\n");
 		goto done;
 	}
-	if (!pgp_keyring_fileread(netpgp->pubring = keyring, 1, f)) {
+	if (!savepubkey(s, f, sizeof(f))) {
+		goto done;
+	}
+	loaded = pgp_keyring_fileread(keyring, 1, f);
+	(void) remove(f);
+	if (!loaded) {
 		(void) fprintf(stderr, "can't import key\n");
 		goto done;
 	}
 	/* get rsa key */
 	k = 0;
-	key = pgp_getnextkeybyname(netpgp->io, netpgp->pubring, userid, &k);
+	if (userid[0] == '0' && userid[1] == 'x') {
+		userid += 2;
+	}
+	key = pgp_getnextkeybyname(io, keyring, userid, &k);
 	if (key == NULL) {
 		(void) fprintf(stderr, "no key found for '%s'\n", userid);
 		goto done;
@@ -2021,6 +2026,7 @@ done:
 		free(io);
 	}
 	if (keyring) {
+		pgp_keyring_free(keyring);
 		free(keyring);
 	}
 	return (int)cc;

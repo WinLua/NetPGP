@@ -1069,8 +1069,6 @@ int
 openssl_read_pem_seckey(const char *f, pgp_key_t *key, const char *type, int verbose)
 {
 	FILE	*fp;
-	char	 prompt[BUFSIZ];
-	char	*pass;
 	DSA	*dsa;
 	RSA	*rsa;
 	int	 ok;
@@ -1084,14 +1082,18 @@ openssl_read_pem_seckey(const char *f, pgp_key_t *key, const char *type, int ver
 	}
 	ok = 1;
 	if (strcmp(type, "ssh-rsa") == 0) {
-		if ((rsa = PEM_read_RSAPrivateKey(fp, NULL, NULL, NULL)) == NULL) {
-			(void) snprintf(prompt, sizeof(prompt), "netpgp PEM %s passphrase: ", f);
-			do {
-				pass = getpass(prompt);
-				rsa = PEM_read_RSAPrivateKey(fp, NULL, NULL, pass);
-			} while (rsa == NULL);
+		EVP_PKEY *pkey = PEM_read_PrivateKey(fp, NULL, NULL, NULL);
+
+		rsa = pkey && EVP_PKEY_id(pkey) == EVP_PKEY_RSA ?
+			EVP_PKEY_get1_RSA(pkey) : NULL;
+		if (rsa == NULL) {
+			ok = 0;
+		} else {
+			takeRSA(rsa, &key->key.seckey.pubkey.key.rsa,
+				&key->key.seckey.key.rsa);
+			RSA_free(rsa);
 		}
-		takeRSA(rsa, NULL, &key->key.seckey.key.rsa);
+		EVP_PKEY_free(pkey);
 	} else if (strcmp(type, "ssh-dss") == 0) {
 		if ((dsa = PEM_read_DSAPrivateKey(fp, NULL, NULL, NULL)) == NULL) {
 			ok = 0;
