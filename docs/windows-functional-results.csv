@@ -1,0 +1,108 @@
+Suite,Check,Status,Detail
+CLI matrix,key generation and ring creation,PASS,
+CLI matrix,netpgp version,PASS,
+CLI matrix,netpgpkeys version,PASS,
+CLI matrix,list keys,PASS,
+CLI matrix,list signatures,PASS,
+CLI matrix,find key,PASS,
+CLI matrix,get key,PASS,
+CLI matrix,export armored public key,PASS,
+CLI matrix,import public key into separate ring,PASS,
+CLI matrix,binary encrypt/decrypt,PASS,
+CLI matrix,armored encrypt/decrypt,PASS,
+CLI matrix,embedded sign and verify,PASS,
+CLI matrix,clear sign and verify,PASS,
+CLI matrix,detached sign and verify,PASS,
+CLI matrix,verify and extract,PASS,
+CLI matrix,"verify and extract, normalized newlines",PASS,
+CLI matrix,list packets,PASS,
+CLI matrix,show keys,PASS,
+CLI matrix,trusted keys export,PASS,
+CLI matrix,modified cleartext rejected,PASS,
+CLI matrix,pgp2ssh local HKP conversion,PASS,
+CLI matrix,OpenSSH RSA key encrypt/decrypt,PASS,
+C API,set/get/increment/unset variable,PASS,
+C API,initialize context and keyrings,PASS,
+C API,library version information,PASS,
+C API,debug flag registration,PASS,
+C API,find key,PASS,
+C API,list keys JSON,PASS,
+C API,format key listing JSON,PASS,
+C API,matching key JSON,PASS,
+C API,key metadata,PASS,
+C API,export public key,PASS,
+C API,match key in machine-readable format,PASS,
+C API,match public keys,PASS,
+C API,validate keyring signatures,PASS,
+C API,binary memory sign,PASS,
+C API,binary memory verify and recover,PASS,
+C API,binary memory encrypt,PASS,
+C API,binary memory decrypt,PASS,
+C API,armored memory sign,PASS,
+C API,armored memory verify and recover,PASS,
+C API,armored memory encrypt,PASS,
+C API,armored memory decrypt,PASS,
+C API,release context,PASS,
+Upstream Autotest,tests with no default userid in gpg.conf,PASS,
+Upstream Autotest,init,PASS,
+Upstream Autotest,attached signature and verification,PASS,
+Upstream Autotest,encryption and decryption,PASS,
+Upstream Autotest,detached signature and verification,PASS,
+Upstream Autotest,simple signature and verification,PASS,
+Clear-sign interoperability,native-lf,PASS,
+Clear-sign interoperability,native-no-final-lf,PASS,
+Clear-sign interoperability,native-dash,PASS,
+Clear-sign interoperability,native-trailing-space,PASS,
+Clear-sign interoperability,native-empty-lines,PASS,
+Clear-sign interoperability,native-long-line,PASS,
+Clear-sign interoperability,native-crlf,PASS,
+Clear-sign interoperability,native-empty,PASS,
+Clear-sign interoperability,SHA256-lf,PASS,Altered text rejected
+Clear-sign interoperability,SHA256-no-final-lf,PASS,Altered text rejected
+Clear-sign interoperability,SHA256-dash,PASS,Altered text rejected
+Clear-sign interoperability,SHA256-trailing-space,PASS,Altered text rejected
+Clear-sign interoperability,SHA256-empty-lines,PASS,Altered text rejected
+Clear-sign interoperability,SHA256-long-line,PASS,Altered text rejected
+Clear-sign interoperability,SHA256-crlf,PASS,Altered text rejected
+Clear-sign interoperability,SHA256-empty,PASS,
+Clear-sign interoperability,SHA384-lf,PASS,Altered text rejected
+Clear-sign interoperability,SHA384-no-final-lf,PASS,Altered text rejected
+Clear-sign interoperability,SHA384-dash,PASS,Altered text rejected
+Clear-sign interoperability,SHA384-trailing-space,PASS,Altered text rejected
+Clear-sign interoperability,SHA384-empty-lines,PASS,Altered text rejected
+Clear-sign interoperability,SHA384-long-line,PASS,Altered text rejected
+Clear-sign interoperability,SHA384-crlf,PASS,Altered text rejected
+Clear-sign interoperability,SHA384-empty,PASS,
+Clear-sign interoperability,default-lf,PASS,Altered text rejected
+Clear-sign interoperability,default-no-final-lf,PASS,Altered text rejected
+Clear-sign interoperability,default-dash,PASS,Altered text rejected
+Clear-sign interoperability,default-trailing-space,PASS,Altered text rejected
+Clear-sign interoperability,default-empty-lines,PASS,Altered text rejected
+Clear-sign interoperability,default-long-line,PASS,Altered text rejected
+Clear-sign interoperability,default-crlf,PASS,Altered text rejected
+Clear-sign interoperability,default-empty,PASS,
+LibreSSL RSA keys,PKCS#8 encryption and decryption,PASS,
+LibreSSL RSA keys,PKCS#8 signing and verification,PASS,
+LibreSSL RSA keys,PKCS#1 encryption and decryption,PASS,
+LibreSSL RSA keys,PKCS#1 signing and verification,PASS,
+LibreSSL RSA keys,one invocation signs two files with the same SSH key,PASS,
+LibreSSL RSA keys,unrelated verification key rejected,PASS,
+LibreSSL RSA keys,mismatched public and private keys rejected,PASS,
+Native HKP,hkpclient get,PASS,
+Native HKP,hkpclient index,PASS,
+Native HKP,hkpclient vindex,PASS,
+Native HKP,pgp2ssh conversion by user ID,PASS,
+Native HKP,pgp2ssh conversion by hex key ID,PASS,
+Exact extraction,named file extraction truncates and preserves bytes,PASS,
+Exact extraction,stdout extraction preserves bytes,PASS,
+GnuPG keyrings,GnuPG keyring self-signature accepted,PASS,
+GnuPG keyrings,corrupted keyring self-signature rejected,PASS,
+GnuPG interoperability and compression,GnuPG decrypts NetPGP AES256 binary output byte-for-byte,PASS,
+GnuPG interoperability and compression,NetPGP decrypts GnuPG AES256 output byte-for-byte,PASS,
+GnuPG interoperability and compression,GnuPG verifies NetPGP detached SHA256 signature,PASS,
+GnuPG interoperability and compression,NetPGP verifies GnuPG detached SHA256 signature,PASS,
+GnuPG interoperability and compression,NetPGP rejects modified content under a previously valid detached signature,PASS,
+GnuPG interoperability and compression,NetPGP decrypts GnuPG packet byte-for-byte with compression=none,PASS,
+GnuPG interoperability and compression,NetPGP decrypts GnuPG packet byte-for-byte with compression=zip,PASS,
+GnuPG interoperability and compression,NetPGP decrypts GnuPG packet byte-for-byte with compression=zlib,PASS,
+GnuPG interoperability and compression,NetPGP decrypts GnuPG packet byte-for-byte with compression=bzip2,PASS,

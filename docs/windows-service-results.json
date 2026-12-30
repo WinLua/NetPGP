@@ -1,0 +1,14 @@
+{
+  "Checks": {
+    "SCM reports Running": true,
+    "Only 127.0.0.1 is listening": true,
+    "HKP get returns an armored public key": true,
+    "HKP index finds the requested public key": true,
+    "SCM stop completes with an idle client": true,
+    "Service reports exit code zero": true,
+    "Service process exited and released its listener": true,
+    "Temporary service registration removed": true
+  },
+  "StopMilliseconds": 533,
+  "Error": null
+}

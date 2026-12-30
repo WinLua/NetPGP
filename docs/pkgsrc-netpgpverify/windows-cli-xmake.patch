@@ -1,0 +1,161 @@
+diff --git a/security/netpgpverify/files/windows/arpa/inet.h b/security/netpgpverify/files/windows/arpa/inet.h
+new file mode 100644
+index 0000000..e6faf3a
+--- /dev/null
++++ b/security/netpgpverify/files/windows/arpa/inet.h
+@@ -0,0 +1,2 @@
++#pragma once
++#include <winsock2.h>
+diff --git a/security/netpgpverify/files/windows/config.h b/security/netpgpverify/files/windows/config.h
+new file mode 100644
+index 0000000..711e3c2
+--- /dev/null
++++ b/security/netpgpverify/files/windows/config.h
+@@ -0,0 +1,23 @@
++#ifndef NETPGPVERIFY_WINDOWS_CONFIG_H
++#define NETPGPVERIFY_WINDOWS_CONFIG_H
++#include <stdint.h>
++
++#ifndef __UNCONST
++#define __UNCONST(pointer) ((void *)(uintptr_t)(const void *)(pointer))
++#endif
++
++#ifndef USE_ARG
++#define USE_ARG(value) ((void)&(value))
++#endif
++
++#ifdef _WIN32
++#include <winsock2.h>
++#include <time.h>
++static inline struct tm *netpgp_gmtime_r(const time_t *time, struct tm *result)
++{
++    return gmtime_s(result, time) == 0 ? result : NULL;
++}
++#define gmtime_r netpgp_gmtime_r
++#endif
++
++#endif
+diff --git a/security/netpgpverify/files/windows/sys/mman.h b/security/netpgpverify/files/windows/sys/mman.h
+new file mode 100644
+index 0000000..74e57a5
+--- /dev/null
++++ b/security/netpgpverify/files/windows/sys/mman.h
+@@ -0,0 +1,43 @@
++#pragma once
++
++#include <winsock2.h>
++#include <windows.h>
++#include <errno.h>
++#include <io.h>
++#include <stdint.h>
++#include <sys/types.h>
++
++#define PROT_READ 1
++#define MAP_SHARED 1
++#define MAP_FAILED ((void *)-1)
++
++/* NetPGP only uses read-only, whole-file views. */
++static inline void *mmap(void *address, size_t length, int protection, int flags,
++                         int fd, off_t offset)
++{
++    if (address || !length || protection != PROT_READ || flags != MAP_SHARED || offset) {
++        errno = EINVAL;
++        return MAP_FAILED;
++    }
++    const intptr_t file = _get_osfhandle(fd);
++    if (file == -1) {
++        errno = EBADF;
++        return MAP_FAILED;
++    }
++    HANDLE mapping = CreateFileMappingW((HANDLE)file, NULL, PAGE_READONLY, 0, 0, NULL);
++    if (mapping) {
++        void *view = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, length);
++        CloseHandle(mapping);
++        if (view) return view;
++    }
++    errno = EIO;
++    return MAP_FAILED;
++}
++
++static inline int munmap(void *address, size_t length)
++{
++    (void)length;
++    if (UnmapViewOfFile(address)) return 0;
++    errno = EINVAL;
++    return -1;
++}
+diff --git a/security/netpgpverify/files/xmake.lua b/security/netpgpverify/files/xmake.lua
+new file mode 100644
+index 0000000..e8687ce
+--- /dev/null
++++ b/security/netpgpverify/files/xmake.lua
+@@ -0,0 +1,23 @@
++set_project("netpgpverify")
++set_allowedplats("mingw")
++add_rules("mode.debug", "mode.release")
++
++target("netpgpverify")
++    set_kind("static")
++    add_files("b64.c", "bignum.c", "bufgap.c", "digest.c",
++              "libverify.c", "misc.c", "pgpsum.c", "rsa.c",
++              "bzlib.c", "zlib.c", "sha1.c", "sha2.c", "md5c.c", "rmd160.c")
++    add_headerfiles("verify.h", {prefixdir = "netpgp"})
++    add_includedirs("windows")
++    add_forceincludes("windows/config.h")
++    add_syslinks("ws2_32", {public = true})
++target_end()
++
++target("netpgpverify-cli")
++    set_kind("binary")
++    set_basename("netpgpverify")
++    add_deps("netpgpverify")
++    add_files("main.c")
++    add_includedirs("windows")
++    add_forceincludes("windows/config.h")
++target_end()
+diff --git a/security/netpgpverify/files/bufgap.c b/security/netpgpverify/files/bufgap.c
+index 66a30ec..ebc3fc4 100644
+--- a/security/netpgpverify/files/bufgap.c
++++ b/security/netpgpverify/files/bufgap.c
+@@ -124,7 +124,7 @@ bufgap_open(bufgap_t *bp, const char *f)
+ 
+ 	(void) memset(bp, 0x0, sizeof(*bp));
+ 	filep = NULL;
+-	if (f != NULL && (filep = fopen(f, "r")) == NULL) {
++	if (f != NULL && (filep = fopen(f, "rb")) == NULL) {
+ 		return 0;
+ 	}
+ 	if (f == NULL) {
+diff --git a/security/netpgpverify/files/main.c b/security/netpgpverify/files/main.c
+index 939ceaa..aabb00b 100644
+--- a/security/netpgpverify/files/main.c
++++ b/security/netpgpverify/files/main.c
+@@ -33,6 +33,11 @@
+ #include <time.h>
+ #include <unistd.h>
+ 
++#ifdef _WIN32
++#include <fcntl.h>
++#include <io.h>
++#endif
++
+ #include "verify.h"
+ 
+ /* print the time nicely */
+@@ -177,6 +182,16 @@ main(int argc, char **argv)
+ 		fprintf(stderr, "can't read keyring\n");
+ 		exit(EXIT_FAILURE);
+ 	}
++#ifdef _WIN32
++	if (optind == argc && _setmode(STDIN_FILENO, _O_BINARY) == -1) {
++		perror("stdin binary mode");
++		return EXIT_FAILURE;
++	}
++	if (strcasecmp(cmd, "cat") == 0 && _setmode(STDOUT_FILENO, _O_BINARY) == -1) {
++		perror("stdout binary mode");
++		return EXIT_FAILURE;
++	}
++#endif
+ 	if (optind == argc) {
+ 		in = getstdin(&cc, &size);
+ 		ok = verify_data(pgp, cmd, "[stdin]", in, cc);
