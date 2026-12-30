@@ -31,9 +31,24 @@
 
 #include <netpgp.h>
 
+#ifdef _WIN32
+#include <winsock2.h>
+typedef SOCKET hkpd_socket_t;
+#define HKPD_INVALID_SOCKET INVALID_SOCKET
+#else
+typedef int hkpd_socket_t;
+#define HKPD_INVALID_SOCKET (-1)
+#endif
+
 #define HKPD_VERSION	20100315
 
-int hkpd_sock_bind(const char */*hostname*/, const int /*port*/, const int /*family*/);
-int hkpd(netpgp_t */*netpgp*/, int /*sock4*/, int /*sock6*/);
+hkpd_socket_t hkpd_sock_bind(const char *hostname, int port, int family);
+void hkpd_sock_close(hkpd_socket_t socket);
+int hkpd(netpgp_t *netpgp, hkpd_socket_t sock4, hkpd_socket_t sock6);
+
+#ifdef _WIN32
+int hkpd_service_main(int argc, char **argv);
+int hkpd_serve_until_stop(netpgp_t *netpgp, hkpd_socket_t socket, HANDLE stop);
+#endif
 
 #endif

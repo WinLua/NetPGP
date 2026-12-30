@@ -81,9 +81,21 @@ main(int argc, char **argv)
 	char		*host;
 	int		 daemonise;
 	int		 port;
-	int		 sock6;
-	int		 sock4;
+	hkpd_socket_t	 sock6;
+	hkpd_socket_t	 sock4;
 	int		 i;
+	int		 result;
+
+#ifdef _WIN32
+	WSADATA wsa;
+
+	if (argc > 1 && strcmp(argv[1], "--service") == 0) {
+		return hkpd_service_main(argc - 2, argv + 2);
+	}
+	if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+		return EXIT_FAILURE;
+	}
+#endif
 
 	(void) memset(&netpgp, 0x0, sizeof(netpgp));
 	/* set some defaults */
@@ -122,8 +134,12 @@ main(int argc, char **argv)
 			netpgp_set_debug(optarg);
 			break;
 		default:
-			break;
+			return EXIT_FAILURE;
 		}
+	}
+	if (optind != argc) {
+		(void) fprintf(stderr, "hkpd: unexpected argument '%s'\n", argv[optind]);
+		return EXIT_FAILURE;
 	}
 #ifdef HAVE_DAEMON
 	/* if we are supposed to be a daemon, detach from controlling tty */
@@ -136,18 +152,27 @@ main(int argc, char **argv)
 		(void) fprintf(stderr, "can't initialise\n");
 		exit(EXIT_FAILURE);
 	}
-	sock4 = sock6 = -1;
+	sock4 = sock6 = HKPD_INVALID_SOCKET;
 	if (strchr(family, '4') != NULL &&
-	    (sock4 = hkpd_sock_bind(host, port, 4)) < 0) {
+	    (sock4 = hkpd_sock_bind(host, port, 4)) == HKPD_INVALID_SOCKET) {
 		(void) fprintf(stderr,"hkpd: can't bind inet4 socket\n");
 	}
 	if (strchr(family, '6') != NULL &&
-	    (sock6 = hkpd_sock_bind(host, port, 6)) < 0) {
+	    (sock6 = hkpd_sock_bind(host, port, 6)) == HKPD_INVALID_SOCKET) {
 		(void) fprintf(stderr,"hkpd: can't bind inet6 socket\n");
 	}
-	if (sock4 < 0 && sock6 < 0) {
+	if (sock4 == HKPD_INVALID_SOCKET && sock6 == HKPD_INVALID_SOCKET) {
 		(void) fprintf(stderr,"hkpd: no sockets available\n");
 		exit(EXIT_FAILURE);
 	}
-	hkpd(&netpgp, sock4, sock6);
+	result = hkpd(&netpgp, sock4, sock6);
+	hkpd_sock_close(sock4);
+	hkpd_sock_close(sock6);
+	netpgp_end(&netpgp);
+	free(family);
+	free(host);
+#ifdef _WIN32
+	WSACleanup();
+#endif
+	return result;
 }

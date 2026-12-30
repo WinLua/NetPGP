@@ -47,6 +47,26 @@
 
 #include "hkpd.h"
 
+#ifdef _WIN32
+#define hkpd_recv(sock, buf, count) recv(sock, buf, count, 0)
+#define hkpd_send(sock, buf, count) send(sock, buf, count, 0)
+#else
+#define hkpd_recv(sock, buf, count) read(sock, buf, count)
+#define hkpd_send(sock, buf, count) write(sock, buf, count)
+#endif
+
+void
+hkpd_sock_close(hkpd_socket_t sock)
+{
+	if (sock != HKPD_INVALID_SOCKET) {
+#ifdef _WIN32
+		(void) closesocket(sock);
+#else
+		(void) close(sock);
+#endif
+	}
+}
+
 /* make the string have %xx -> %c */
 static size_t
 frompercent(char *in, size_t insize, char *out, size_t outsize)
@@ -99,7 +119,7 @@ htmlify(char *buf, size_t size, const int code, const int get, const char *title
 
 /* send the response now */
 static int
-response(int sock, const int code, const char *search, const int get, char *buf, int cc, const char *out)
+response(hkpd_socket_t sock, const int code, const char *search, const int get, char *buf, int cc, const char *out)
 {
 	char	outbuf[1024 * 512];
 	char	item[BUFSIZ];
@@ -121,93 +141,65 @@ response(int sock, const int code, const char *search, const int get, char *buf,
 			out,
 			buf);
 	}
-	for (tot = 0 ; (wc = write(sock, &outbuf[tot], n - tot)) > 0 && tot < n ; tot += wc) {
+	if (n < 0 || (size_t)n >= sizeof(outbuf)) {
+		return 0;
+	}
+	for (tot = 0; tot < n; tot += wc) {
+		wc = (int)hkpd_send(sock, &outbuf[tot], n - tot);
+		if (wc <= 0) {
+			return 0;
+		}
 	}
 	return 1;
 }
 
-/* get a socket (we'll bind it later) */
-static int
-hkpd_sock_get(const int fam)
+/* Bind and listen before reporting that the server is ready. */
+hkpd_socket_t
+hkpd_sock_bind(const char *hostname, const int port, const int fam)
 {
-	int	sock;
-	int	on = 1;
+	struct addrinfo hints, *addresses, *address;
+	hkpd_socket_t sock = HKPD_INVALID_SOCKET;
+	char portstr[16];
+	const int on = 1;
+#ifdef _WIN32
+	const int bind_option = SO_EXCLUSIVEADDRUSE;
+#else
+	const int bind_option = SO_REUSEADDR;
+#endif
 
-	sock = socket((fam == 4) ? AF_INET : AF_INET6, SOCK_STREAM, 0);
-	if (sock < 0) {
-		(void) fprintf(stderr,"hkpd_sock_get: can't get a socket\n");
-		return -1;
-        }
-	if (setsockopt(sock, SOL_SOCKET, SO_REUSEADDR,
-			(void *)&on, sizeof(on)) == -1) {
-		(void) fprintf(stderr,
-			"hkpd_sock_get: can't set SO_REUSEADDR\n");
-		return -1;
+	memset(&hints, 0, sizeof(hints));
+	hints.ai_family = fam == 4 ? AF_INET : AF_INET6;
+	hints.ai_socktype = SOCK_STREAM;
+	(void) snprintf(portstr, sizeof(portstr), "%d", port);
+	if (getaddrinfo(hostname, portstr, &hints, &addresses) != 0) {
+		return HKPD_INVALID_SOCKET;
 	}
-	if (setsockopt(sock, SOL_SOCKET, SO_KEEPALIVE,
-			(void *)&on, sizeof(on)) == -1) {
-		(void) fprintf(stderr,
-			"hkpd_sock_get: can't set SO_KEEPALIVE\n");
-		return -1;
+	for (address = addresses; address; address = address->ai_next) {
+		sock = socket(address->ai_family, address->ai_socktype,
+		    address->ai_protocol);
+		if (sock == HKPD_INVALID_SOCKET) {
+			continue;
+		}
+		if (setsockopt(sock, SOL_SOCKET, bind_option, (const char *)&on,
+		    sizeof(on)) == 0 &&
+		    bind(sock, address->ai_addr, address->ai_addrlen) == 0 &&
+		    listen(sock, 32) == 0) {
+			break;
+		}
+		hkpd_sock_close(sock);
+		sock = HKPD_INVALID_SOCKET;
 	}
+	freeaddrinfo(addresses);
 	return sock;
 }
 
-/**************************************************************************/
-
-/* get a socket and bind it to the server */
-int
-hkpd_sock_bind(const char *hostname, const int port, const int fam)
+static int
+hkpd_loop(netpgp_t *netpgp, hkpd_socket_t sock4, hkpd_socket_t sock6,
+	int (*stopping)(void *), void *stop_arg)
 {
-        struct addrinfo  hints;
-        struct addrinfo *res;
-        char             portstr[32];
-	int		 sock;
-        int              rc = 0;
-
-        (void) memset(&hints, 0, sizeof(hints));
-        hints.ai_family = (fam == 4) ? PF_INET : PF_INET6;
-        hints.ai_socktype = SOCK_STREAM;
-        (void) snprintf(portstr, sizeof(portstr), "%d", port);
-        /* Attempt connection */
-#ifdef AI_NUMERICSERV
-        hints.ai_flags = AI_NUMERICSERV;
-#endif
-        if ((rc = getaddrinfo(hostname, portstr, &hints, &res)) != 0) {
-                hints.ai_flags = 0;
-                if ((rc = getaddrinfo(hostname, "hkp", &hints, &res)) != 0) {
-                        (void) fprintf(stderr, "getaddrinfo: %s",
-					gai_strerror(rc));
-                        return -1;
-                }
-        }
-	if ((sock = hkpd_sock_get(fam)) < 0) {
-                (void) fprintf(stderr, "hkpd_sock_get failed %d\n", errno);
-                freeaddrinfo(res);
-                return -1;
-	}
-        if ((rc = bind(sock, res->ai_addr, res->ai_addrlen)) < 0) {
-                (void) fprintf(stderr, "bind failed %d\n", errno);
-                freeaddrinfo(res);
-                return -1;
-        }
-        freeaddrinfo(res);
-        if (rc < 0) {
-                (void) fprintf(stderr, "bind() to %s:%d failed (rc %d)\n",
-				hostname, port, rc);
-        }
-        return sock;
-}
-
-/* netpgp key daemon - does not return */
-int
-hkpd(netpgp_t *netpgp, int sock4, int sock6)
-{
-	struct sockaddr_in	from;
 	regmatch_t		searchmatches[10];
 	regmatch_t		opmatches[10];
 	regmatch_t		fmtmatch[3];
-	socklen_t		fromlen;
 	regex_t			searchterm;
 	regex_t			fmtterm;
 	regex_t			opterm;
@@ -217,12 +209,14 @@ hkpd(netpgp_t *netpgp, int sock4, int sock6)
 	char			buf[BUFSIZ];
 	char			*cp;
 	char			fmt[10];
-	int			newsock;
-	int			sock;
+	hkpd_socket_t		newsock;
+	hkpd_socket_t		sock;
 	int			code;
 	int			ok;
 	int			cc;
 	int			n;
+	int			status = EXIT_SUCCESS;
+	int			nfds = 0;
 	const size_t		request_capacity = sizeof(buf) - 1;
 
 /* GET /pks/lookup?search=agc%40netbsd.org&op=index&options=mr HTTP/1.1\n */
@@ -235,35 +229,56 @@ hkpd(netpgp_t *netpgp, int sock4, int sock6)
 	(void) regcomp(&opterm, OPTERM, REG_EXTENDED);
 	(void) regcomp(&searchterm, SEARCHTERM, REG_EXTENDED);
 	(void) regcomp(&fmtterm, FMT, REG_EXTENDED);
-	if (sock4 >= 0) {
-		listen(sock4, 32);
-	}
-	if (sock6 >= 0) {
-		listen(sock6, 32);
-	}
-	for (;;) {
+#ifndef _WIN32
+	nfds = (sock4 > sock6 ? sock4 : sock6) + 1;
+#endif
+	while (stopping == NULL || !stopping(stop_arg)) {
+		struct timeval interval = { 0, 200000 };
+
 		/* find out which socket we have data on */
 		FD_ZERO(&sockets);
-		if (sock4 >= 0) {
+		if (sock4 != HKPD_INVALID_SOCKET) {
 			FD_SET(sock4, &sockets);
 		}
-		if (sock6 >= 0) {
+		if (sock6 != HKPD_INVALID_SOCKET) {
 			FD_SET(sock6, &sockets);
 		}
-		if (select(32, &sockets, NULL, NULL, NULL) < 0) {
+		n = select(nfds, &sockets, NULL, NULL, stopping ? &interval : NULL);
+		if (n < 0) {
+#ifndef _WIN32
+			if (errno == EINTR) {
+				continue;
+			}
+#endif
 			(void) fprintf(stderr, "bad select call\n");
+			status = EXIT_FAILURE;
+			break;
+		}
+		if (n == 0 || (stopping && stopping(stop_arg))) {
 			continue;
 		}
-		sock = (sock4 >= 0 && FD_ISSET(sock4, &sockets)) ? sock4 : sock6;
+		sock = (sock4 != HKPD_INVALID_SOCKET && FD_ISSET(sock4, &sockets)) ? sock4 : sock6;
 		/* read data from socket */
-		fromlen = sizeof(from);
-		newsock = accept(sock, (struct sockaddr *) &from, &fromlen);
-		if (newsock < 0) {
+		newsock = accept(sock, NULL, NULL);
+		if (newsock == HKPD_INVALID_SOCKET) {
 			continue;
 		}
-		cc = read(newsock, buf, request_capacity);
+#ifdef _WIN32
+		if (stopping) {
+			const DWORD timeout = 500;
+
+			if (setsockopt(newsock, SOL_SOCKET, SO_RCVTIMEO,
+			    (const char *)&timeout, sizeof(timeout)) < 0 ||
+			    setsockopt(newsock, SOL_SOCKET, SO_SNDTIMEO,
+			    (const char *)&timeout, sizeof(timeout)) < 0) {
+				hkpd_sock_close(newsock);
+				continue;
+			}
+		}
+#endif
+		cc = (int)hkpd_recv(newsock, buf, request_capacity);
 		if (cc <= 0) {
-			(void) close(newsock);
+			hkpd_sock_close(newsock);
 			continue;
 		}
 		buf[cc] = '\0';
@@ -289,7 +304,7 @@ hkpd(netpgp_t *netpgp, int sock4, int sock6)
 			ok = 0;
 		}
 		if (!ok) {
-			(void) close(newsock);
+			hkpd_sock_close(newsock);
 			continue;
 		}
 		/* convert from %2f to / etc */
@@ -335,6 +350,31 @@ hkpd(netpgp_t *netpgp, int sock4, int sock6)
 			response(newsock, code, search, 1, cp, cc, fmt);
 		}
 		free(cp);
-		(void) close(newsock);
+		hkpd_sock_close(newsock);
 	}
+	regfree(&fmtterm);
+	regfree(&searchterm);
+	regfree(&opterm);
+	regfree(&get);
+	return status;
 }
+
+int
+hkpd(netpgp_t *netpgp, hkpd_socket_t sock4, hkpd_socket_t sock6)
+{
+	return hkpd_loop(netpgp, sock4, sock6, NULL, NULL);
+}
+
+#ifdef _WIN32
+static int
+hkpd_stopping(void *event)
+{
+	return WaitForSingleObject(event, 0) != WAIT_TIMEOUT;
+}
+
+int
+hkpd_serve_until_stop(netpgp_t *netpgp, hkpd_socket_t socket, HANDLE stop)
+{
+	return hkpd_loop(netpgp, socket, HKPD_INVALID_SOCKET, hkpd_stopping, stop);
+}
+#endif
